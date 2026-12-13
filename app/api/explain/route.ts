@@ -1,9 +1,21 @@
 import Anthropic from "@anthropic-ai/sdk";
+import { MAX_PROMPT_CHARS, clientIp, rateLimit, readJsonObject, tooManyRequests } from "@/lib/apiGuard";
 
 export const maxDuration = 30;
 
 export async function POST(request: Request) {
-  const { code, prompt } = await request.json();
+  const limited = rateLimit(`explain:${clientIp(request)}`, 20, 10 * 60_000);
+  if (!limited.ok) return tooManyRequests(limited.retryAfterSec);
+
+  const body = await readJsonObject(request);
+  const code = body?.code;
+  const prompt = body?.prompt;
+  if (typeof code !== "string" || typeof prompt !== "string" || !code.trim()) {
+    return Response.json({ error: "code and prompt are required" }, { status: 400 });
+  }
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return Response.json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, { status: 413 });
+  }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
   if (!apiKey) {
