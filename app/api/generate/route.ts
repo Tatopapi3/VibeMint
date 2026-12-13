@@ -1,13 +1,23 @@
 import Anthropic from "@anthropic-ai/sdk";
 import { SYSTEM_PROMPT } from "@/lib/prompts";
+import { MAX_PROMPT_CHARS, clientIp, rateLimit, readJsonObject, tooManyRequests } from "@/lib/apiGuard";
 
 export const maxDuration = 60;
 
 export async function POST(request: Request) {
-  const { prompt } = await request.json();
+  // This endpoint spends the owner's Anthropic credits with no sign-in, so it
+  // gets a rate limit and a bounded prompt (6 apps per IP per 10 minutes).
+  const limited = rateLimit(`generate:${clientIp(request)}`, 6, 10 * 60_000);
+  if (!limited.ok) return tooManyRequests(limited.retryAfterSec);
 
-  if (!prompt?.trim()) {
+  const body = await readJsonObject(request);
+  const prompt = body?.prompt;
+
+  if (typeof prompt !== "string" || !prompt.trim()) {
     return Response.json({ error: "Prompt is required" }, { status: 400 });
+  }
+  if (prompt.length > MAX_PROMPT_CHARS) {
+    return Response.json({ error: `Prompt is too long (max ${MAX_PROMPT_CHARS} characters)` }, { status: 413 });
   }
 
   const apiKey = process.env.ANTHROPIC_API_KEY;
